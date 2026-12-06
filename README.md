@@ -2,22 +2,31 @@
   <img src="media/banner.png" width="100%" alt="Snatcher for Sega Saturn, an unofficial fan port: Sega CD edition, English voices, Stunner light gun, browser patcher. Not affiliated with Konami.">
 </p>
 
-# Why port Snatcher to a console that already had it?
+# Snatcher for Sega Saturn
 
-Because the Saturn got a different *Snatcher*. Konami released it in Japan in 1996 with the Japanese PC Engine voice performances, redrawn artwork and rearranged music. [Sega’s Saturn release catalog](https://www.sega.jp/history/hard/segasaturn/software_l.html)
+![Beetle Saturn: all 3 acts](https://img.shields.io/badge/Beetle%20Saturn-all%203%20acts-2ea44f)
+![Saturn console test: pending](https://img.shields.io/badge/Saturn%20console%20test-pending-lightgrey)
 
-This port puts the *Sega CD* edition on a Saturn. Gillian walks into JUNKER headquarters and Mika greets him in English. The artwork and soundtrack are the Sega CD’s. So are the extra conversations from its expanded third act. The port reads those performances, pictures and songs from your US Sega CD disc and plays them as a native Saturn game.
+Why port Snatcher to a console that already had it? Because the Saturn got a different *Snatcher*. Konami released it in Japan in 1996 with the Japanese PC Engine voice performances, redrawn artwork and rearranged music ([Sega’s Saturn release catalog](https://www.sega.jp/history/hard/segasaturn/software_l.html)).
+
+I wanted the *Sega CD* edition on a Saturn. Gillian walks into JUNKER headquarters and Mika greets him in English. The artwork and soundtrack are the Sega CD’s. So are the extra conversations from its expanded third act. The port reads those performances, pictures and songs from your US Sega CD disc and plays them as a native Saturn game.
 
 [**Patch your US Sega CD disc in your browser →**](https://t3chnaztea.github.io/snatcher-saturn/)
 
 > [!NOTE]
-> **Status:** all three acts completed in Beetle Saturn. Physical Saturn, SAROO and CRT Stunner tests are pending.
+> **Status:** All three acts finished in Beetle Saturn. It hasn’t run on a real Saturn yet. The SAROO and CRT Stunner tests are next.
 
 <p align="center">
   <a href="media/gameplay.mp4"><img src="media/gameplay.gif" width="512" alt="Mika greets Gillian, Gillian inspects his turbocycle, then fires at Insectors in the factory"></a>
 </p>
 
 *Beetle Saturn capture.* Mika at JUNKER headquarters, a parking lot investigation and the first factory shootout. [Watch the 20-second clip with sound](media/gameplay.mp4).
+
+## Who’s behind this
+
+Software’s my day job. This is my second Saturn port, after [Sonic CD](https://github.com/t3chnaztea/sonic-cd-saturn). [Night Trap](https://github.com/t3chnaztea/night-trap-saturn) came next. The optional restorations come from my Sega CD patch, [Snatcher Uncut](https://github.com/t3chnaztea/snatcher-uncut-segacd).
+
+I build these with frontier AI models, so most of the code is AI work. The goal is to keep the artistic intent intact: the Sega CD’s voices, artwork and soundtrack, as they shipped. I check every build against the original disc. Then I test on my own console. Sonic CD has run on my Saturn. This one hasn’t yet, and the status above doesn’t change until it does.
 
 ## What you get
 
@@ -35,7 +44,7 @@ This port puts the *Sega CD* edition on a Saturn. Gillian walks into JUNKER head
 
 [**Open the Snatcher Saturn Patcher**](https://t3chnaztea.github.io/snatcher-saturn/) in desktop Chrome. Your disc files stay on your computer.
 
-1. Choose the CUE and all its BIN files from your original US Sega CD copy of *Snatcher* (T-95035). Both a combined BIN and 21 split tracks are supported.
+1. Choose the CUE and all its BIN files from your original US Sega CD copy of *Snatcher* (T-95035). A combined BIN works. So do 21 split tracks.
 2. Leave the boxes unchecked for US retail, or pick any of the restorations below. Select **Create Saturn disc**.
 3. Download **both** `snatcher-saturn.bin` and `snatcher-saturn.cue` into the same folder. Open the CUE in Beetle Saturn or copy the pair to your SAROO card.
 
@@ -112,9 +121,9 @@ Build the standalone Stunner Probe with `bash tools/build_stunner_probe.sh`.
 | 8 of 8 | Restoration combinations produced verified downloads in desktop Chrome |
 | 12 of 202 | Opening and credits pictures differed from their references. This is the known issue. |
 
-**Patcher.** Desktop Chrome produced verified BIN and CUE downloads from the public patcher for all eight restoration combinations. Tests included combined and split dumps, with both stored and omitted audio pregaps.
+**Patcher.** The eight Chrome runs included combined and split dumps, with both stored and omitted audio pregaps.
 
-**Playthrough.** The 4:36:42 playthrough started with empty backup RAM and used zero emulator state loads across 993,212 frames. All 23 story checkpoints matched the earlier development route. All 14 additional whole-screen checks matched the current build. The final Junker logo matched the independently recorded ending.
+**Playthrough.** Beyond the table: all 14 additional whole-screen checks matched the current build. The final Junker logo matched the independently recorded ending.
 
 **Shooting.** Beetle passed 50 pad and Stunner cases across 11 shooting encounters on the staged image. The emulated Stunner scored 64 hits in the first Act 3 corridor and 40 in the second. Off-screen shots missed. Holding the trigger fired once.
 
