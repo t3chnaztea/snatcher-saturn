@@ -110,6 +110,8 @@ Build the standalone Stunner Probe with `bash tools/build_stunner_probe.sh`.
 6. In the game, finish a shooting encounter and advance dialogue with the pad.
 7. Record the gun model, CRT model, console region, SAROO firmware and both disc hashes with the result.
 
+Playtesting on a real Saturn is the most valuable thing you can do for this port. A phone photo of the screen helps a lot. [How to send a playtest](CONTRIBUTING.md).
+
 ## Test coverage and known issues
 
 | Result | What was tested |
