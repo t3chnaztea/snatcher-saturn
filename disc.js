@@ -2,6 +2,11 @@
 const RAW_SECTOR = 2352;
 const DATA_SECTOR = 2048;
 
+// checks.js turns these codes into the troubleshooting errors users see.
+function cueError(message, code = 'BAD_CUE', name) {
+  return Object.assign(Error(message), {cueCode: code, fileName: name});
+}
+
 function sectors(time) {
   const match = /^(\d+):([0-5]\d):([0-7]\d)$/.exec(time);
   if (!match || Number(match[3]) >= 75) throw Error('Invalid CUE time: ' + time);
@@ -17,7 +22,7 @@ function readCue(text, selected) {
   const files = new Map();
   for (const file of selected) {
     const key = file.name.toLowerCase();
-    if (files.has(key)) throw Error('Duplicate filename: ' + file.name);
+    if (files.has(key)) throw cueError('Duplicate filename: ' + file.name, 'BAD_CUE', file.name);
     files.set(key, file);
   }
   const tracks = [], used = new Set();
@@ -27,32 +32,32 @@ function readCue(text, selected) {
     if (!line || /^(REM|TITLE|PERFORMER|SONGWRITER|CATALOG|ISRC|FLAGS)\b/i.test(line)) continue;
     let match;
     if ((match = /^FILE\s+"([^"\\/:]+)"\s+BINARY$/i.exec(line))) {
-      if (file && !track) throw Error('CUE file has no track: ' + file.name);
+      if (file && !track) throw cueError('CUE file has no track: ' + file.name);
       file = files.get(match[1].toLowerCase());
-      if (!file) throw Error('Select the BIN named in the CUE: ' + match[1]);
-      if (used.has(file) || !file.size || file.size % RAW_SECTOR) throw Error('Invalid BIN: ' + file.name);
+      if (!file) throw cueError('Select the BIN named in the CUE: ' + match[1], 'MISSING_TRACKS', match[1]);
+      if (used.has(file) || !file.size || file.size % RAW_SECTOR) throw cueError('Invalid BIN: ' + file.name, used.has(file) ? 'BAD_CUE' : 'BIN_NOT_RAW', file.name);
       used.add(file);
       track = null;
     } else if ((match = /^TRACK\s+(\d\d)\s+(MODE1\/2352|AUDIO)$/i.exec(line)) && file) {
       const number = tracks.length + 1;
       if (Number(match[1]) !== number || match[2].toUpperCase() !== (number === 1 ? 'MODE1/2352' : 'AUDIO')) {
-        throw Error('Expected Track 01 MODE1/2352 followed by audio Tracks 02 through 21.');
+        throw cueError('Expected Track 01 MODE1/2352 followed by audio Tracks 02 through 21.');
       }
       track = {number, file};
       tracks.push(track);
     } else if ((match = /^INDEX\s+(00|01)\s+(\S+)$/i.exec(line)) && track) {
       const field = match[1] === '00' ? 'gapStart' : 'play';
-      if (track.play !== undefined || track[field] !== undefined) throw Error('Duplicate or misordered index: ' + line);
+      if (track.play !== undefined || track[field] !== undefined) throw cueError('Duplicate or misordered index: ' + line);
       track[field] = sectors(match[2]);
     } else if ((match = /^PREGAP\s+(\S+)$/i.exec(line)) && track &&
                track.pregap === undefined && track.play === undefined && track.gapStart === undefined) {
       track.pregap = sectors(match[1]);
-    } else throw Error('Unsupported CUE line: ' + line);
+    } else throw cueError('Unsupported CUE line: ' + line);
   }
   if (!track || tracks.length !== 21 || ![1, 21].includes(used.size)) {
-    throw Error('Select a US Snatcher CUE with one combined BIN or 21 separate BIN tracks.');
+    throw cueError('Select a US Snatcher CUE with one combined BIN or 21 separate BIN tracks.', 'TRACK_COUNT');
   }
-  if (files.size !== used.size) throw Error('Select only the BIN files listed in this CUE.');
+  if (files.size !== used.size) throw cueError('Select only the BIN files listed in this CUE.', 'EXTRA_FILES');
   for (const [index, t] of tracks.entries()) {
     t.start = t.gapStart ?? t.play;
     const next = tracks[index + 1];
@@ -60,10 +65,10 @@ function readCue(text, selected) {
     if (!Number.isInteger(t.play) || t.play >= t.end || t.play < t.start ||
         (t.gapStart !== undefined && (t.start >= t.play || t.pregap !== undefined)) ||
         (used.size === 21 && t.start !== 0) || (used.size === 1 && t.pregap !== undefined)) {
-      throw Error('Invalid track boundaries on Track ' + t.number);
+      throw cueError('Invalid track boundaries on Track ' + t.number);
     }
   }
-  if (tracks[0].play !== 0 || tracks[0].pregap !== undefined || tracks[0].gapStart !== undefined) throw Error('Invalid data track index.');
+  if (tracks[0].play !== 0 || tracks[0].pregap !== undefined || tracks[0].gapStart !== undefined) throw cueError('Invalid data track index.');
   return tracks;
 }
 

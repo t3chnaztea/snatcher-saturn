@@ -1,6 +1,8 @@
-importScripts('disc.js', 'vendor/BinFile.js', 'vendor/RomPatcher.format.vcdiff.js', 'vendor/sha256.umd.min.js');
+importScripts('patcher-errors.js', 'checks.js', 'disc.js', 'vendor/BinFile.js', 'vendor/RomPatcher.format.vcdiff.js', 'vendor/sha256.umd.min.js');
 
+const C = SnatcherChecks;
 const status = (message, progress) => postMessage({message, progress});
+let context = {};
 async function hash(data, algorithm = 'SHA-256') {
   const digest = new Uint8Array(await crypto.subtle.digest(algorithm, data));
   return Array.from(digest, n => n.toString(16).padStart(2, '0')).join('');
@@ -50,7 +52,7 @@ async function loadAsset(url, info, progress = 1) {
     } catch (error) {
       if (permanent || attempt === 3) {
         const reason = controller.signal.aborted ? 'download stalled' : error.message;
-        throw Error('Could not load ' + url + ' (' + reason + '). Check your connection and try again.');
+        throw C.downloadError(url, reason);
       }
       status('Retrying download (' + (attempt + 1) + ' of 3)…', progress);
     } finally {
@@ -71,35 +73,41 @@ async function applyPatch(source, name, release) {
 }
 
 async function patchDisc(files, key) {
-  if (!self.crypto?.subtle || !self.DecompressionStream) throw Error('Open the patcher in a current desktop browser over HTTPS.');
+  const missing = [!self.crypto?.subtle && 'Web Crypto (needs https)', !self.DecompressionStream && 'DecompressionStream'].filter(Boolean);
+  if (missing.length) throw C.workerUnsupported(missing);
+  context = {size: files.reduce((n, f) => n + f.size, 0)};
   const release = await loadAsset('release.json');
+  C.setup(release);
   const variant = release.variants[key];
   if (!variant) throw Error('Unknown restoration choices.');
+  const picked = await C.pick(files);
+  if (picked) throw picked;
   const cues = files.filter(f => /\.cue$/i.test(f.name));
-  if (cues.length !== 1) throw Error('Select one CUE together with the BIN files it lists.');
-  const tracks = readCue(await cues[0].text(), files.filter(f => f !== cues[0]));
+  const cueText = await cues[0].text();
+  const cueSha = await hash(new TextEncoder().encode(cueText));
+  const outputCue = PatcherErrors.check({name: cues[0].name, size: cues[0].size, sha256: cueSha});
+  if (outputCue?.code === 'ALREADY_PATCHED') throw outputCue;
+  let tracks;
+  try { tracks = readCue(cueText, files.filter(f => f !== cues[0])); } catch (err) { throw C.fromCue(err); }
+  status('Checking the data track…', 2);
+  const track = await C.dataTrack(tracks[0], release, async bytes => hash(await tracks[0].file.slice(0, bytes).arrayBuffer()));
+  if (track) throw track;
   if (tracks[0].end !== release.sourceSectors) throw Error('This disc has the wrong data track size. Use the original US Sega CD release.');
   status('Verifying US retail data track…', 4);
   let raw = new Uint8Array(await tracks[0].file.slice(0, release.sourceSectors * RAW_SECTOR).arrayBuffer());
-  if (await hash(raw, 'SHA-1') !== '1f4164205ed736a0d9a03eb7972868e9aa737d35') throw Error('Track 01 does not match the original US Sega CD disc.');
-  const audio = [], cue = ['FILE "snatcher-saturn.bin" BINARY','  TRACK 01 MODE1/2352','    INDEX 01 00:00:00'];
-  let pos = variant.sectors, silentFirstGap = false;
+  const sha1 = await hash(raw, 'SHA-1');
+  context.sha1 = sha1;
+  const mismatch = C.dataChecksum(tracks[0], raw.subarray(0, 65536), sha1);
+  if (mismatch || sha1 !== C.TRACK1_SHA1) throw mismatch || Error('Track 01 does not match the original US Sega CD disc.');
+  const cue = ['FILE "snatcher-saturn.bin" BINARY','  TRACK 01 MODE1/2352','    INDEX 01 00:00:00'];
+  let seen = '';
+  const checked = C.verifyAudio(tracks, release.audio, data => hash(data), (number, converting) => {
+    if (number + '' + converting !== seen) { seen = number + '' + converting; status((converting ? 'Converting Redump audio alignment, track ' : 'Verifying audio track ') + number + ' of 21…', 6 + number); }
+  }, release.audioRedump);
+  const {parts: audio, silentFirstGap} = await checked;
+  let pos = variant.sectors;
   for (const t of tracks.slice(1)) {
-    status('Verifying audio track ' + t.number + ' of 21…', 6 + t.number);
-    const ref = release.audio[t.number], gap = t.play - t.start;
-    if (t.end - t.play !== ref.sectors || (gap && gap !== ref.pregap) ||
-        (t.pregap !== undefined && t.pregap !== ref.pregap)) throw Error('Unexpected length or pregap on Track ' + t.number);
-    const playable = t.file.slice(t.play * RAW_SECTOR, t.end * RAW_SECTOR);
-    if (await hash(await playable.arrayBuffer()) !== ref.sha256) throw Error('Audio checksum mismatch on Track ' + t.number);
-    let pregap;
-    if (gap) {
-      pregap = t.file.slice(t.start * RAW_SECTOR, t.play * RAW_SECTOR);
-      if (await hash(await pregap.arrayBuffer()) !== ref.pregap_sha256) throw Error('Pregap checksum mismatch on Track ' + t.number);
-    } else {
-      pregap = new Blob([new Uint8Array(ref.pregap * RAW_SECTOR)]);
-      if (t.number === 2) silentFirstGap = true;
-    }
-    audio.push(pregap, playable);
+    const ref = release.audio[t.number];
     cue.push('  TRACK ' + String(t.number).padStart(2,'0') + ' AUDIO',
              '    INDEX 00 ' + timecode(pos), '    INDEX 01 ' + timecode(pos + ref.pregap));
     pos += ref.sectors + ref.pregap;
@@ -116,8 +124,8 @@ async function patchDisc(files, key) {
   let encoded = encodeTrack(iso, fraction => status('Encoding Saturn data sectors… ' + Math.floor(fraction * 100) + '%', 64 + 12 * fraction)); iso = null;
   if (await hash(encoded) !== variant.dataHash) throw Error('Saturn data track verification failed.');
   const bin = new Blob([encoded, ...audio], {type:'application/octet-stream'}); encoded = null;
-  const cueText = cue.join('\n') + '\n';
-  if (await hash(new TextEncoder().encode(cueText)) !== variant.cueHash) throw Error('Output CUE verification failed.');
+  const outText = cue.join('\n') + '\n';
+  if (await hash(new TextEncoder().encode(outText)) !== variant.cueHash) throw Error('Output CUE verification failed.');
   const hasher = await hashwasm.createSHA256(); hasher.init();
   const chunk = 8 * 1024 * 1024;
   for (let at = 0; at < bin.size; at += chunk) {
@@ -126,10 +134,15 @@ async function patchDisc(files, key) {
   }
   const binHash = hasher.digest();
   if (binHash !== (silentFirstGap ? variant.silentGapHash : variant.fullHash)) throw Error('Finished BIN verification failed.');
-  return {bin, cue: new Blob([cueText], {type:'text/plain'}), binHash, cueHash:variant.cueHash};
+  return {bin, cue: new Blob([outText], {type:'text/plain'}), binHash, cueHash:variant.cueHash};
 }
 
 self.onmessage = async ({data}) => {
   try { postMessage({result: await patchDisc(data.files, data.key)}); }
-  catch (err) { postMessage({error: err.message || String(err)}); }
+  catch (err) {
+    // Catalog and repo errors pass through. Anything else becomes OUT_OF_MEMORY, FILE_UNREADABLE or UNEXPECTED
+    // with a diagnostic line (no file names, no stack trace).
+    const e = PatcherErrors.fromException(err, context);
+    postMessage({error: JSON.parse(JSON.stringify(e))});
+  }
 };
