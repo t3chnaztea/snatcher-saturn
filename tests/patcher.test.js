@@ -20,15 +20,16 @@ let passed = 0;
 }
 
 // 2. Worker globals, then load worker.js the way the browser does.
-let failFetch = false;
+let failFetch = false, manifest = null, statuses = [];
 globalThis.self = globalThis;
 globalThis.importScripts = (...names) => { for (const n of names) vm.runInThisContext(fs.readFileSync(path.join(DOCS, n), 'utf8'), { filename: n }); };
 globalThis.fetch = async (url) => {
-  if (failFetch) throw new TypeError('Failed to fetch');
+  if (failFetch || (manifest && url.startsWith('patches/'))) throw new TypeError('Failed to fetch');
+  if (manifest && url === 'release.json') return new Response(JSON.stringify(manifest));
   return new Response(fs.readFileSync(path.join(DOCS, url)));
 };
 let reply;
-globalThis.postMessage = (msg) => { if (msg.error || msg.result) reply(msg); };
+globalThis.postMessage = (msg) => { if (msg.error || msg.result) reply(msg); else statuses.push(msg.message); };
 vm.runInThisContext(fs.readFileSync(path.join(DOCS, 'worker.js'), 'utf8'), { filename: 'worker.js' });
 const P = globalThis.PatcherErrors;
 const C = globalThis.SnatcherChecks;
@@ -170,7 +171,7 @@ async function expect(label, files, code, pattern, key) {
   C.TRACK1_SHA1 = crypto.createHash('sha1').update(data).digest('hex');
   const shortTrack2 = audio.map((t) => (t.number === 2 ? { ...t, sectors: t.sectors - 5 } : t));
   await expect('audio track wrong length', combined({ tracks: shortTrack2 }), 'TRACK_SIZE', /Track 02.*340 sectors.*345 sectors/s);
-  await expect('audio checksum', combined(), 'CHECKSUM_MISMATCH', /Track 02 \(audio\): 811,440 bytes, SHA-256 76650ae9/);
+  await expect('audio checksum', combined(), 'CHECKSUM_MISMATCH', /Track 02 pregap: 352,800 bytes, SHA-256 3cdd4c3f/);
   C.TRACK1_SHA1 = realPin;
 
   // Memory, unreadable files and bugs.
@@ -183,6 +184,92 @@ async function expect(label, files, code, pattern, key) {
   failFetch = true;
   await expect('download failed', combined(), 'DOWNLOAD_FAILED', /release\.json.*connection/s);
   failFetch = false;
+
+  // Audio alignment: one 200-byte normalization, checked against the same pins. Synthetic stream, stubbed manifest.
+  {
+    const GAP = 2, LEN = 3, D = C.SHIFT;
+    const nums = Array.from({ length: 20 }, (_, i) => i + 2);
+    const L = nums.length * (GAP + LEN) * RAW;
+    const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+    const noise = (n, seed) => { const b = new Uint8Array(n); let x = seed; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = x >>> 24; } return b; };
+    // pinned stream P; zeroHead: P's first 200 bytes are zero; zeroTail: P's last 200 bytes are zero.
+    const pinnedStream = ({ zeroHead, zeroTail }) => { const b = noise(L, 7); if (zeroHead) b.fill(0, 0, D); if (zeroTail) b.fill(0, L - D); return b; };
+    const refFor = (P) => Object.fromEntries(nums.map((n, i) => {
+      const at = i * (GAP + LEN) * RAW;
+      return [n, { sectors: LEN, pregap: GAP, sha256: sha(P.subarray(at + GAP * RAW, at + (GAP + LEN) * RAW)), pregap_sha256: sha(P.subarray(at, at + GAP * RAW)) }];
+    }));
+    // later: rip audio sits 200 bytes later (R[i + 200] = P[i]); earlier: 200 bytes earlier (R[i] = P[i + 200]).
+    const later = (P) => { const r = noise(L, 99); r.set(P.subarray(0, L - D), D); return r; };
+    const earlier = (P) => { const r = noise(L, 98); r.set(P.subarray(D), 0); return r; };
+    const memFile = (name, bytes) => new FakeFile(name, bytes.length, (a, n) => bytes.slice(a, a + n));
+    const layoutCombined = (stream) => {
+      const f = memFile('Snatcher.bin', stream);
+      return [{ number: 1 }, ...nums.map((n, i) => { const s0 = i * (GAP + LEN); return { number: n, file: f, start: s0, play: s0 + GAP, end: s0 + GAP + LEN }; })];
+    };
+    const layoutSplit = (stream) => [{ number: 1 }, ...nums.map((n, i) => {
+      const at = i * (GAP + LEN) * RAW;
+      return { number: n, file: memFile(`Track ${n}.bin`, stream.slice(at, at + (GAP + LEN) * RAW)), start: 0, play: GAP, end: GAP + LEN };
+    })];
+    const hash = async (b) => sha(b);
+    const outputHash = async (res) => {
+      const h = crypto.createHash('sha256');
+      for (const part of res.parts) h.update(part instanceof Uint8Array ? part : new Uint8Array(await part.arrayBuffer()));
+      return h.digest('hex');
+    };
+    const cases = [
+      ['pinned tail zero, rip audio 200 bytes later', { zeroTail: true }, later, 'drop-first'],
+      ['pinned head zero, rip audio 200 bytes earlier', { zeroHead: true }, earlier, 'prepend-zero'],
+    ];
+    for (const [label, shape, derive, alignment] of cases) {
+      const P = pinnedStream(shape);
+      const ref = refFor(P);
+      for (const layout of [layoutCombined, layoutSplit]) {
+        const pinned = await C.verifyAudio(layout(P), ref, hash);
+        const shifted = await C.verifyAudio(layout(derive(P)), ref, hash);
+        assert.strictEqual(pinned.alignment, 'as-picked', label);
+        assert.strictEqual(shifted.alignment, alignment, label);
+        assert.strictEqual(await outputHash(shifted), await outputHash(pinned), label + ': same output audio');
+        assert.strictEqual(await outputHash(pinned), sha(P), label + ': output audio is the pinned stream');
+        passed++;
+      }
+    }
+    // Nonzero bytes where the shift fills zeros: the shifted rip still fails, with the original mismatch named.
+    for (const [label, derive] of [['nonzero tail, later rip', later], ['nonzero head, earlier rip', earlier]]) {
+      const P = pinnedStream({});
+      const e = await C.verifyAudio(layoutCombined(derive(P)), refFor(P), hash).then(() => null, (x) => x);
+      assert.ok(e && e.code === 'CHECKSUM_MISMATCH', label + ': must fail');
+      assert.match(e.detail, /Track 02 pregap/, label);
+      all.push(e); passed++;
+    }
+    // No mixing: half the tracks pinned, half shifted.
+    {
+      const P = pinnedStream({ zeroTail: true });
+      const R = later(P);
+      const mixed = P.slice(); mixed.set(R.subarray(L / 2), L / 2);
+      const e = await C.verifyAudio(layoutCombined(mixed), refFor(P), hash).then(() => null, (x) => x);
+      assert.ok(e && e.code === 'CHECKSUM_MISMATCH' && /Track 12/.test(e.detail), 'mixed alignment fails at the first bad track: ' + (e && e.detail));
+      passed++;
+    }
+    // Through the worker with a stubbed manifest: both alignments clear the audio stage and reach the patch download.
+    const dataSectors = 4;
+    const data = new Uint8Array(dataSectors * RAW); data.set(segaCdHead());
+    const P = pinnedStream({ zeroTail: true });
+    manifest = { ...release, sourceSectors: dataSectors, audio: refFor(P) };
+    C.TRACK1_SHA1 = crypto.createHash('sha1').update(data).digest('hex');
+    for (const [label, stream] of [['pinned', P], ['shifted', later(P)]]) {
+      const lines = ['FILE "Snatcher.bin" BINARY', '  TRACK 01 MODE1/2352', '    INDEX 01 00:00:00'];
+      nums.forEach((n, i) => { const s0 = dataSectors + i * (GAP + LEN); lines.push(`  TRACK ${String(n).padStart(2, '0')} AUDIO`, `    INDEX 00 ${tc(s0)}`, `    INDEX 01 ${tc(s0 + GAP)}`); });
+      const bin = new Uint8Array(data.length + L); bin.set(data); bin.set(stream, data.length);
+      statuses = [];
+      const e = await run([textFile('Snatcher.cue', lines.join('\n') + '\n'), memFile('Snatcher.bin', bin)]);
+      assert.strictEqual(e && e.code, 'DOWNLOAD_FAILED', label + ': ' + (e && e.title + ' ' + e.detail));
+      assert.ok(statuses.includes('Applying the Saturn port…'), label + ': audio stage passed');
+      assert.strictEqual(statuses.some((m) => /Rechecking audio alignment/.test(m)), label === 'shifted', label + ': normalization only when the pins fail');
+      passed++;
+    }
+    manifest = null;
+    C.TRACK1_SHA1 = realPin;
+  }
 
   // Page-side warnings.
   const mobile = P.browserCheck({ navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }, File: 1, Blob: 1, crypto: { subtle: 1 }, Worker: 1, WebAssembly: 1 });

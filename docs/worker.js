@@ -99,27 +99,15 @@ async function patchDisc(files, key) {
   context.sha1 = sha1;
   const mismatch = C.dataChecksum(tracks[0], raw.subarray(0, 65536), sha1);
   if (mismatch || sha1 !== C.TRACK1_SHA1) throw mismatch || Error('Track 01 does not match the original US Sega CD disc.');
-  const audio = [], cue = ['FILE "snatcher-saturn.bin" BINARY','  TRACK 01 MODE1/2352','    INDEX 01 00:00:00'];
-  let pos = variant.sectors, silentFirstGap = false;
+  const cue = ['FILE "snatcher-saturn.bin" BINARY','  TRACK 01 MODE1/2352','    INDEX 01 00:00:00'];
+  let seen = 0;
+  const checked = C.verifyAudio(tracks, release.audio, data => hash(data), (number, offset) => {
+    if (number !== seen) { seen = number; status((offset ? 'Rechecking audio alignment, track ' : 'Verifying audio track ') + number + ' of 21…', 6 + number); }
+  });
+  const {parts: audio, silentFirstGap} = await checked;
+  let pos = variant.sectors;
   for (const t of tracks.slice(1)) {
-    status('Verifying audio track ' + t.number + ' of 21…', 6 + t.number);
-    const ref = release.audio[t.number], gap = t.play - t.start;
-    const label = 'Track ' + String(t.number).padStart(2, '0');
-    if (t.end - t.play !== ref.sectors) throw C.audioLength(t.number, t.end - t.play, ref.sectors);
-    if ((gap && gap !== ref.pregap) || (t.pregap !== undefined && t.pregap !== ref.pregap)) throw C.audioLength(t.number, gap || t.pregap, ref.pregap, 'pregap');
-    const playable = t.file.slice(t.play * RAW_SECTOR, t.end * RAW_SECTOR);
-    const audioSha = await hash(await playable.arrayBuffer());
-    if (audioSha !== ref.sha256) throw C.trackChecksum(label + ' (audio)', ref.sectors, ref.sha256, audioSha);
-    let pregap;
-    if (gap) {
-      pregap = t.file.slice(t.start * RAW_SECTOR, t.play * RAW_SECTOR);
-      const gapSha = await hash(await pregap.arrayBuffer());
-      if (gapSha !== ref.pregap_sha256) throw C.trackChecksum(label + ' pregap', ref.pregap, ref.pregap_sha256, gapSha);
-    } else {
-      pregap = new Blob([new Uint8Array(ref.pregap * RAW_SECTOR)]);
-      if (t.number === 2) silentFirstGap = true;
-    }
-    audio.push(pregap, playable);
+    const ref = release.audio[t.number];
     cue.push('  TRACK ' + String(t.number).padStart(2,'0') + ' AUDIO',
              '    INDEX 00 ' + timecode(pos), '    INDEX 01 ' + timecode(pos + ref.pregap));
     pos += ref.sectors + ref.pregap;

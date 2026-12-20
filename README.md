@@ -48,7 +48,7 @@ I build these with frontier AI models, so most of the code is AI work. The goal 
 2. Leave the boxes unchecked for US retail, or pick any of the restorations below. Select **Create Saturn disc**.
 3. Download **both** `snatcher-saturn.bin` and `snatcher-saturn.cue` into the same folder. Open the CUE in Beetle Saturn or copy the pair to your SAROO card.
 
-The patcher verifies the data track, all 20 audio tracks and both output files. A split dump with missing pregaps gets silent padding to preserve retail track timing. The one non-silent retail pregap sector requires a dump with stored pregaps.
+The patcher verifies the data track, all 20 audio tracks and both output files. A split dump with missing pregaps gets silent padding to preserve retail track timing. The one non-silent retail pregap sector requires a dump with stored pregaps. Rips with the audio 200 bytes (50 samples) off also work: the patcher realigns the audio, checks every track again and builds the same disc.
 
 ### Optional Uncut restorations
 

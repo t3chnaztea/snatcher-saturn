@@ -224,7 +224,103 @@
       'US retail (all three off) is the build with the full Beetle Saturn playthrough. Nothing in this port has run on a real Saturn yet.');
   }
 
-  Object.assign(api, { setup, base, headerId, pick, scanCue, fromCue, dataTrack, dataChecksum, audioLength, trackChecksum, downloadError, workerUnsupported, restorationWarning, repoError, variantLabel, RELEASE, HELP });
+  // ---------- audio: pins first, then one alignment normalization ----------
+  // Some rips put the audio 200 bytes (50 samples) off from the rip the pins came from. Treat every stored pregap
+  // and audio track as one stream, in the order the patcher reads them. If the pins fail, try the stream moved by
+  // SHIFT bytes, with zeros filling the end it opens up, and check the same pins again. A wrong guess fails those
+  // pins, so it can never produce an unverified disc, and a pass rebuilds the exact audio the output hashes expect.
+  const SHIFT = 200;
+  const SHIFTS = [
+    { name: 'drop-first', offset: SHIFT },   // norm[i] = orig[i + 200], zeros at the end
+    { name: 'prepend-zero', offset: -SHIFT }, // norm[i] = orig[i - 200], zeros at the start
+  ];
+
+  // tracks: readCue() output; ref: release.audio; hash(Uint8Array) -> hex SHA-256.
+  // Returns {parts, silentFirstGap, alignment}: parts is the output audio in order (File slices and zero arrays).
+  async function verifyAudio(tracks, ref, hash, onTrack) {
+    const segs = [];
+    let length = 0;
+    const layout = [];
+    for (const t of tracks.slice(1)) {
+      const r = ref[t.number];
+      const gap = t.play - t.start;
+      if (t.end - t.play !== r.sectors) throw audioLength(t.number, t.end - t.play, r.sectors);
+      if ((gap && gap !== r.pregap) || (t.pregap !== undefined && t.pregap !== r.pregap)) throw audioLength(t.number, gap || t.pregap, r.pregap, 'pregap');
+      const entry = { number: t.number, pregap: null, audio: null, gapSectors: r.pregap };
+      const add = (kind, from, to, sha256, sectors) => {
+        const seg = { kind, number: t.number, file: t.file, from, to, start: length, sha256, sectors };
+        length += to - from;
+        segs.push(seg);
+        return seg;
+      };
+      if (gap) entry.pregap = add('pregap', t.start * RAW, t.play * RAW, r.pregap_sha256, r.pregap);
+      entry.audio = add('audio', t.play * RAW, t.end * RAW, r.sha256, r.sectors);
+      layout.push(entry);
+    }
+
+    // Pieces of the original stream in [a, b): {file, from, to}.
+    function original(a, b) {
+      const out = [];
+      for (const s of segs) {
+        const lo = Math.max(a, s.start), hi = Math.min(b, s.start + (s.to - s.from));
+        if (lo < hi) out.push({ file: s.file, from: s.from + lo - s.start, to: s.from + hi - s.start });
+      }
+      return out;
+    }
+    // Pieces of a view in [a, b). offset 0 is the stream as picked.
+    function view(offset, a, b) {
+      const src = [a + offset, b + offset];
+      const out = [];
+      if (src[0] < 0) out.push(new Uint8Array(Math.min(b - a, -src[0])));
+      out.push(...original(Math.max(0, src[0]), Math.min(length, src[1])));
+      if (src[1] > length) out.push(new Uint8Array(Math.min(b - a, src[1] - length)));
+      return out;
+    }
+    async function read(pieces) {
+      const chunks = [];
+      for (const p of pieces) chunks.push(p instanceof Uint8Array ? p : new Uint8Array(await p.file.slice(p.from, p.to).arrayBuffer()));
+      if (chunks.length === 1) return chunks[0];
+      const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let at = 0;
+      for (const c of chunks) { out.set(c, at); at += c.length; }
+      return out;
+    }
+    // First segment whose hash misses its pin under this view, or null when all pass.
+    async function miss(offset) {
+      for (const s of segs) {
+        if (onTrack) onTrack(s.number, offset);
+        const got = await hash(await read(view(offset, s.start, s.start + (s.to - s.from))));
+        if (got !== s.sha256) return { seg: s, got };
+      }
+      return null;
+    }
+
+    let alignment = null;
+    const first = await miss(0);
+    if (!first) alignment = { name: 'as-picked', offset: 0 };
+    else {
+      for (const shift of SHIFTS) if (!(await miss(shift.offset))) { alignment = shift; break; }
+      if (!alignment) {
+        const label = 'Track ' + pad(first.seg.number) + (first.seg.kind === 'audio' ? ' (audio)' : ' pregap');
+        throw trackChecksum(label, first.seg.sectors, first.seg.sha256, first.got);
+      }
+    }
+
+    const blob = (p) => (p instanceof Uint8Array ? p : p.file.slice(p.from, p.to));
+    const parts = [];
+    let silentFirstGap = false;
+    for (const e of layout) {
+      if (e.pregap) parts.push(...view(alignment.offset, e.pregap.start, e.pregap.start + (e.pregap.to - e.pregap.from)).map(blob));
+      else {
+        parts.push(new Uint8Array(e.gapSectors * RAW));
+        if (e.number === 2) silentFirstGap = true;
+      }
+      parts.push(...view(alignment.offset, e.audio.start, e.audio.start + (e.audio.to - e.audio.from)).map(blob));
+    }
+    return { parts, silentFirstGap, alignment: alignment.name };
+  }
+
+  Object.assign(api, { verifyAudio, SHIFT, SHIFTS, setup, base, headerId, pick, scanCue, fromCue, dataTrack, dataChecksum, audioLength, trackChecksum, downloadError, workerUnsupported, restorationWarning, repoError, variantLabel, RELEASE, HELP });
   root.SnatcherChecks = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : self);
