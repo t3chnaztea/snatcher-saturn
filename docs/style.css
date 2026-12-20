@@ -29,4 +29,13 @@ progress {width:100%;accent-color:#81e6ee}
 #status {margin:0 0 8px}#status.error {color:#ffb1a6}
 details {margin-top:16px}pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8rem}
 footer {margin-top:28px;font-size:.9rem}
+.tag {font-size:.7rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle;padding:2px 7px;border:1px solid #c9a25b;border-radius:3px;color:#f1cf8c}
+.intro strong {color:#edf5fb}
+.patcher-error {border-color:#a3564c;background:#21130f}
+.patcher-error strong {display:block;color:#ffb1a6;font-size:1.05rem}
+.patcher-error.patcher-warning {border-color:#8f7642;background:#1d1910}
+.patcher-error.patcher-warning strong {color:#f1cf8c}
+.patcher-error p {margin:8px 0}
+.patcher-diagnostic {display:inline-block;max-width:100%;overflow-wrap:anywhere;font-size:.8rem;padding:4px 6px;background:#0a0f16;border:1px solid #344352;border-radius:3px}
+.patcher-error button {padding:4px 12px;font-size:.85rem}
 @media(max-width:520px) {main{padding:0 14px;margin-top:14px}.picker{padding:14px;text-align:center}fieldset{padding:12px 14px}}

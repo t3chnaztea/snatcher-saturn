@@ -23,7 +23,8 @@ def run(args):
         page.goto(args.url)
         page.locator('#files').set_input_files([args.source])
         page.locator('#create').click()
-        page.locator('#status.error').wait_for()
+        page.locator('#problem:not([hidden])').wait_for()
+        assert 'SHEET_ONLY' in page.locator('#problem a').first.get_attribute('href').upper().replace('-', '_')
         assert not page.locator('#downloads').is_visible()
         for name in args.variant or variants:
             cue = args.source
@@ -39,9 +40,9 @@ def run(args):
             page.locator('#lisa').set_checked(art in ('lisa', 'both'))
             page.locator('#dates').set_checked(name.endswith('-dates'))
             page.locator('#create').click()
-            page.locator('#downloads:not([hidden]), #status.error').first.wait_for()
+            page.locator('#downloads:not([hidden]), #problem:not([hidden])').first.wait_for()
             if not page.locator('#downloads').is_visible():
-                raise RuntimeError(page.locator('#status').inner_text())
+                raise RuntimeError(page.locator('#problem').inner_text())
             result = variants[name]
             hashes = {'bin': result['silentGapHash' if omitted else 'fullHash'], 'cue': result['cueHash']}
             for ext, expected in hashes.items():
