@@ -194,8 +194,8 @@ async function expect(label, files, code, pattern, key) {
     const at = (i) => i * (GAP + LEN) * RAW;
     const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
     const noise = (n, seed) => { const b = new Uint8Array(n); let x = seed; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = x >>> 24; } return b; };
-    // P: noise audio, silent pregaps, except the first 200 bytes (Track 02 pregap start) are nonzero, like the real rip.
-    const pinnedStream = () => { const b = noise(L, 7); nums.forEach((_, i) => b.fill(0, at(i), at(i) + GAP * RAW)); b.set(noise(D, 3), 0); return b; };
+    // P: noise audio, silent pregaps, nonzero first 200 bytes (Track 02 pregap start) and a silent tail, like the real rip.
+    const pinnedStream = () => { const b = noise(L, 7); nums.forEach((_, i) => b.fill(0, at(i), at(i) + GAP * RAW)); b.set(noise(D, 3), 0); b.fill(0, L - D); return b; };
     const redumpOf = (P) => { const r = new Uint8Array(L); r.set(P.subarray(D), 0); return r; };
     const silentOf = (P) => { const b = P.slice(); b.fill(0, 0, GAP * RAW); return b; };
     const refFor = (S) => Object.fromEntries(nums.map((n, i) => [n, { sectors: LEN, pregap: GAP,
@@ -219,7 +219,7 @@ async function expect(label, files, code, pattern, key) {
     const R = redumpOf(P);
     const ref = refFor(P);
     const rref = refFor(R);
-    assert.ok(P.subarray(0, D).some(Boolean) && R.subarray(L - D).every((b) => !b), 'synthetic stream has the real edges');
+    assert.ok(P.subarray(0, D).some(Boolean) && P.subarray(L - D).every((b) => !b) && R.subarray(L - D).every((b) => !b), 'synthetic stream has the real edges');
 
     const pinned = await C.verifyAudio(combinedLayout(P), ref, hash, null, rref);
     assert.strictEqual(pinned.alignment, 'pinned'); assert.strictEqual(pinned.silentFirstGap, false);
