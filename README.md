@@ -38,7 +38,7 @@ I build these with frontier AI models, so most of the code is AI work. The goal 
 - **Three optional Uncut restorations**, chosen in the patcher.
 - **A patcher that runs in your browser.** Your disc files stay on your computer.
 
-[Patch your disc](#patch-your-disc) · [Controls](#controls-and-beetle-saturn-setup) · [SAROO](#play-on-saroo) · [Test coverage](#test-coverage-and-known-issues) · [Build from source](#build-verification)
+[Patch your disc](#patch-your-disc) · [Troubleshooting](#troubleshooting) · [Controls](#controls-and-beetle-saturn-setup) · [SAROO](#play-on-saroo) · [Test coverage](#test-coverage-and-known-issues) · [Build from source](#build-verification)
 
 ## Patch your disc
 
@@ -61,6 +61,43 @@ The patcher verifies the data track, all 20 audio tracks and both output files. 
 ![The Outer Heaven stage with US retail patrons on the left and restored costumes on the right](media/outer-heaven.png)
 
 These choices come from [Snatcher Uncut](https://github.com/t3chnaztea/snatcher-uncut-segacd).
+
+The restorations are beta: they pass build checks, but only US retail has the full Beetle Saturn playthrough. The patcher warns you when one is on.
+
+## Troubleshooting
+
+The patcher names the problem and links here. Most errors are the wrong file or a missing file.
+
+| Error | Fix |
+|---|---|
+| <a id="archive"></a>That's a ZIP/7z/RAR archive | Extract it, then pick the CUE and BINs inside. |
+| <a id="compressed-image"></a>That's a CHD or ECM | Convert back to BIN/CUE: `chdman extractcd` for CHD, `unecm` for ECM. |
+| <a id="sheet-only"></a>That's a CUE sheet | Pick the CUE together with every BIN it lists. |
+| <a id="missing-cue"></a>No CUE sheet selected | Pick the .cue from your dump along with the BINs. |
+| <a id="multiple-cues"></a>You picked 2 CUE sheets | Pick one CUE and only its BINs. |
+| <a id="missing-tracks"></a>A BIN file is missing | The message names the file and track. Pick it too. Renamed files need their old names back. |
+| <a id="extra-files"></a>A file isn't in the CUE | Leave out the files the message names. |
+| <a id="track-count"></a>The CUE lists the wrong number of tracks | The US disc has 21: one data track, 20 audio. Anything else is a different release or an incomplete dump. |
+| <a id="iso-data-track"></a>That data track is an ISO | ISO/WAV and ISO/MP3 rips won't work. Re-dump as raw BIN/CUE. |
+| <a id="bin-not-raw"></a>A BIN isn't raw | Its size isn't whole 2352-byte sectors. Re-dump as raw BIN/CUE. |
+| <a id="bad-cue"></a>The CUE doesn't match the US disc layout | Use the CUE that came with your dump, unedited. |
+| <a id="empty-file"></a>That file is empty | The copy didn't finish. Copy it again. |
+| <a id="wrong-file"></a>That's a web page or PDF | You picked a saved page, not the disc. |
+| <a id="too-small"></a>Data track smaller than the clean dump | Trimmed or incomplete. Use a full dump. |
+| <a id="too-large"></a>Data track bigger than the clean dump | Different release or extra data. Check it against the checksum in the message. |
+| <a id="wrong-game"></a>Header says another disc | The patcher needs the US Sega CD release, T-95035. Other regions and the Japanese Saturn release won't work. |
+| <a id="checksum-mismatch"></a>Right size, wrong checksum | The message names the track. Bad dump or a modified file. Re-dump and compare. |
+| <a id="track-size"></a>A track is the wrong length | The message names the track. Cut short, padded or an edited CUE. |
+| <a id="already-patched"></a>Already patched | That's this patcher's Saturn output. Use it directly. Re-patch from your Sega CD original to change options. |
+| <a id="out-of-memory"></a>Ran out of memory | Close other tabs. Use desktop Chrome or Firefox. |
+| <a id="mobile-browser"></a>Phone or tablet | Use a computer. |
+| <a id="browser-unsupported"></a>Browser can't run the patcher | Use desktop Chrome or Firefox over https. |
+| <a id="file-unreadable"></a>Lost access to the file | Copy it to a local folder, reload, pick it again. |
+| <a id="download-failed"></a>The patch download didn't finish | Check your connection. A VPN or ad blocker can block it. |
+| <a id="beta-options"></a>Beta restorations are on | Untick them for US retail, the build with the full playthrough. |
+| <a id="unexpected"></a>Something went wrong | That's my bug. Copy the diagnostic line and open an issue with it. |
+
+`node tests/patcher.test.js` runs the shared error catalog's self-test and every bad-input case above through the real patcher code, on synthetic files.
 
 ## Controls and Beetle Saturn setup
 
