@@ -54,7 +54,7 @@ function stop() {
 $('files').onchange = event => choose(event.target.files);
 for (const id of ['bar','lisa','dates']) $(id).onchange = () => { clearResult(); notice(null); };
 P.install($('problem'), stop, context);
-envWarning = P.browserCheck();
+envWarning = P.browserCheck(undefined, [['DecompressionStream', 'gzip streams']]);
 blocked = Boolean(envWarning && !envWarning.warning);
 $('create').disabled = blocked;
 notice(null);

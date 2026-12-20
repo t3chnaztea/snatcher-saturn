@@ -135,7 +135,7 @@
     if (cues.length > 1) {
       return repoError('MULTIPLE_CUES', `You picked ${cues.length} CUE sheets.`, 'Found: ' + list(cues.map((f) => f.name)) + '.', 'Pick one CUE and only the BIN files it lists.');
     }
-    if (!bins.length) return withConfig({ extensions: ['bin'] }, () => P.check({ name: cues[0].name, head: heads.get(cues[0]), headerId: '' }));
+    if (!bins.length) return P.check({ name: cues[0].name, head: heads.get(cues[0]), headerId: '', sheetAlone: true });
 
     const listed = scanCue(await cues[0].text());
     if (!listed.length) {
@@ -186,15 +186,15 @@
     const saturn = P.sniff(head, track.file.name).id === 'saturn';
     const sizes = Object.values(release.variants || {}).map((v) => v.sectors * RAW);
     if (saturn || sizes.includes(bytes)) {
-      const e = P.check({ name: track.file.name, size: bytes, head, headerId: hid, sha256: await hashTrack(bytes) });
+      const e = P.check({ name: track.file.name, size: bytes, head, headerId: hid, label: 'Track 01', sha256: await hashTrack(bytes) });
       if (e && e.code === 'ALREADY_PATCHED') return e;
     }
-    return P.check({ name: track.file.name, size: bytes, head, headerId: hid });
+    return P.check({ name: track.file.name, size: bytes, head, headerId: hid, label: 'Track 01' });
   }
 
   // SHA-1 of Track 01 against the pin. Null when it matches.
   function dataChecksum(track, head, sha1) {
-    return P.check({ name: track.file.name, size: (track.end - track.start) * RAW, head, headerId: headerId(head), sha1 });
+    return P.check({ name: track.file.name, size: (track.end - track.start) * RAW, head, headerId: headerId(head), label: 'Track 01', sha1 });
   }
 
   function audioLength(number, gotSectors, wantSectors, what = 'audio') {
@@ -206,7 +206,7 @@
   // Per-track SHA-256 mismatch, naming the track. label like 'Track 05 (audio)'.
   function trackChecksum(label, sectors, sha256Want, sha256Got) {
     return withConfig({ accepted: [{ label, bytes: sectors * RAW, sha256: sha256Want }], patched: [], headerIds: [] },
-      () => P.check({ name: label, size: sectors * RAW, head: new Uint8Array(1), sha256: sha256Got }));
+      () => P.check({ name: label, size: sectors * RAW, label, sha256: sha256Got }));
   }
 
   function downloadError(url, reason) {
@@ -218,13 +218,10 @@
   }
 
   // Patch-time warning for the Uncut restorations. Nothing in this port has run on a real Saturn yet, so the
-  // catalog's "use the defaults" line would overclaim. Keep its code and detail, and say what the default has.
+  // advice line says what the default has instead of the catalog's "use the defaults" line.
   function restorationWarning(ticked) {
-    const e = P.betaWarning(ticked.map((k) => OPTIONS[k] || k), 'build checks');
-    if (!e) return null;
-    e.title = 'Beta restorations are on.';
-    e.next = 'US retail (all three off) is the build with the full Beetle Saturn playthrough. Nothing in this port has run on a real Saturn yet.';
-    return e;
+    return P.betaWarning(ticked.map((k) => OPTIONS[k] || k), 'build checks',
+      'US retail (all three off) is the build with the full Beetle Saturn playthrough. Nothing in this port has run on a real Saturn yet.');
   }
 
   Object.assign(api, { setup, base, headerId, pick, scanCue, fromCue, dataTrack, dataChecksum, audioLength, trackChecksum, downloadError, workerUnsupported, restorationWarning, repoError, variantLabel, RELEASE, HELP });

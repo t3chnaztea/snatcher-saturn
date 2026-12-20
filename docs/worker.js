@@ -85,7 +85,7 @@ async function patchDisc(files, key) {
   const cues = files.filter(f => /\.cue$/i.test(f.name));
   const cueText = await cues[0].text();
   const cueSha = await hash(new TextEncoder().encode(cueText));
-  const outputCue = PatcherErrors.check({name: cues[0].name, size: cues[0].size, head: new Uint8Array(1), sha256: cueSha});
+  const outputCue = PatcherErrors.check({name: cues[0].name, size: cues[0].size, sha256: cueSha});
   if (outputCue?.code === 'ALREADY_PATCHED') throw outputCue;
   let tracks;
   try { tracks = readCue(cueText, files.filter(f => f !== cues[0])); } catch (err) { throw C.fromCue(err); }

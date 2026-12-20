@@ -94,7 +94,7 @@ The patcher names the problem and links here. Most errors are the wrong file or 
 | <a id="browser-unsupported"></a>Browser can't run the patcher | Use desktop Chrome or Firefox over https. |
 | <a id="file-unreadable"></a>Lost access to the file | Copy it to a local folder, reload, pick it again. |
 | <a id="download-failed"></a>The patch download didn't finish | Check your connection. A VPN or ad blocker can block it. |
-| <a id="beta-options"></a>Beta restorations are on | Untick them for US retail, the build with the full playthrough. |
+| <a id="beta-options"></a>Beta options are on | Untick them for US retail, the build with the full playthrough. |
 | <a id="unexpected"></a>Something went wrong | That's my bug. Copy the diagnostic line and open an issue with it. |
 
 `node tests/patcher.test.js` runs the shared error catalog's self-test and every bad-input case above through the real patcher code, on synthetic files.
