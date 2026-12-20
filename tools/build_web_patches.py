@@ -115,10 +115,33 @@ def patches(args, tmp):
                                          fullHash=full.hexdigest(),silentGapHash=silent.hexdigest(),
                                          cueHash=sha(cue.read_bytes()))
             print(key, result['variants'][key]['fullHash'],flush=True)
+    if args.audio_redump:
+        result['audioRedump']=json.loads(args.audio_redump.read_text())
     (SITE/'release.json').write_text(json.dumps(result,indent=2)+'\n')
+
+def audio_map_only(path):
+    # Add or replace only the Redump-alignment audio map (hashes per track), leaving every other key as it is.
+    release=json.loads((SITE/'release.json').read_text())
+    redump=json.loads(path.read_text())
+    assert set(redump)==set(release['audio']), 'track numbers differ'
+    for n,t in redump.items():
+        assert t['sectors']==release['audio'][n]['sectors'] and t['pregap']==release['audio'][n]['pregap'], 'layout differs on track '+n
+    out={}
+    for k,v in release.items():
+        if k!='audioRedump': out[k]=v
+        if k=='audio': out['audioRedump']=redump
+    (SITE/'release.json').write_text(json.dumps(out,indent=2)+'\n')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--audio-map-only',type=Path,metavar='JSON',help='Only write audioRedump from this map into release.json')
+    p.add_argument('--audio-redump',type=Path,metavar='JSON',help='Redump-alignment audio map to store as audioRedump')
     for name in ('source','stock','dates','lisa','bar','all-options','encoder'):
-        p.add_argument('--'+name,type=Path,required=True)
-    with tempfile.TemporaryDirectory() as d:patches(p.parse_args(),Path(d))
+        p.add_argument('--'+name,type=Path)
+    args=p.parse_args()
+    if args.audio_map_only:
+        audio_map_only(args.audio_map_only)
+    else:
+        missing=[n for n in ('source','stock','dates','lisa','bar','all_options','encoder') if getattr(args,n) is None]
+        if missing:p.error('missing --'+', --'.join(m.replace('_','-') for m in missing))
+        with tempfile.TemporaryDirectory() as d:patches(args,Path(d))
