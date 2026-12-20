@@ -16,7 +16,10 @@
 
   const api = {
     VERSION: '2026.12.20',
+    // Track 01 as listed on Redump (disc 20559). Only the SHA-1 is checked; MD5 and CRC32 are quoted for comparison.
     TRACK1_SHA1: '1f4164205ed736a0d9a03eb7972868e9aa737d35',
+    TRACK1_MD5: '8a4f5185fa0754e073e331bebd91bbb4',
+    TRACK1_CRC32: '13ad0387',
     TRACKS: 21,
     OPTIONS,
   };
@@ -24,7 +27,7 @@
   // Base config: enough for format errors before release.json loads.
   function base() {
     return { project: 'snatcher-saturn', version: api.VERSION, repo: REPO, troubleshootingUrl: HELP, release: RELEASE,
-      redump: null, accepted: [], patched: [], known: [], headerIds: [SERIAL], extensions: ['cue', 'bin'] };
+      redump: { url: 'http://redump.org/disc/20559/', title: 'Snatcher (USA)' }, accepted: [], patched: [], known: [], headerIds: [SERIAL], extensions: ['cue', 'bin'] };
   }
   P.configure(base());
 
@@ -48,7 +51,7 @@
       add('Saturn data track (' + name + ')', v.dataHash);
     }
     P.configure(Object.assign(base(), {
-      accepted: [{ label: 'Track 01 (data)', bytes: release.sourceSectors * RAW, sha1: api.TRACK1_SHA1 }],
+      accepted: [{ label: 'Track 01 (data)', bytes: release.sourceSectors * RAW, sha1: api.TRACK1_SHA1, md5: api.TRACK1_MD5, crc32: api.TRACK1_CRC32 }],
       patched,
     }));
     return P.config;
@@ -204,8 +207,9 @@
   }
 
   // Per-track SHA-256 mismatch, naming the track. label like 'Track 05 (audio)'.
-  function trackChecksum(label, sectors, sha256Want, sha256Got) {
-    return withConfig({ accepted: [{ label, bytes: sectors * RAW, sha256: sha256Want }], patched: [], headerIds: [] },
+  // redump: false when the pin is the older rip's, not Redump's, so the text says "your own clean dump".
+  function trackChecksum(label, sectors, sha256Want, sha256Got, redump = true) {
+    return withConfig({ accepted: [{ label, bytes: sectors * RAW, sha256: sha256Want }], patched: [], headerIds: [], redump: redump ? P.config.redump : null },
       () => P.check({ name: label, size: sectors * RAW, label, sha256: sha256Got }));
   }
 
@@ -224,56 +228,49 @@
       'US retail (all three off) is the build with the full Beetle Saturn playthrough. Nothing in this port has run on a real Saturn yet.');
   }
 
-  // ---------- audio: pins first, then one alignment normalization ----------
-  // Some rips put the audio 200 bytes (50 samples) off from the rip the pins came from. Treat every stored pregap
-  // and audio track as one stream, in the order the patcher reads them. If the pins fail, try the stream moved by
-  // SHIFT bytes, with zeros filling the end it opens up, and check the same pins again. A wrong guess fails those
-  // pins, so it can never produce an unverified disc, and a pass rebuilds the exact audio the output hashes expect.
+  // ---------- audio: the pins, or the Redump alignment converted back to them ----------
+  // The pins come from an older rip. Redump's audio stream is that rip's stream 200 bytes (50 samples) on:
+  // redump[i] = pinned[i + 200], with 200 zero bytes at Redump's end. Every stored pregap and audio track is one
+  // stream, in the order the patcher reads them, from split BINs or one BIN. When Track 02 misses its pins, convert:
+  // 200 zero bytes + stream[0 : len - 200]. Every playable track then matches the existing pins and Track 02's pregap
+  // is silent, which is the disc the worker already builds (and checks against silentGapHash) for dumps without
+  // stored pregaps. A wrong guess fails the pins, so it can never produce an unverified disc.
   const SHIFT = 200;
-  const SHIFTS = [
-    { name: 'drop-first', offset: SHIFT },   // norm[i] = orig[i + 200], zeros at the end
-    { name: 'prepend-zero', offset: -SHIFT }, // norm[i] = orig[i - 200], zeros at the start
-  ];
 
-  // tracks: readCue() output; ref: release.audio; hash(Uint8Array) -> hex SHA-256.
+  // tracks: readCue() output; ref: release.audio; redumpRef: release.audioRedump (optional, names the alignment
+  // in errors); hash(Uint8Array) -> hex SHA-256; onTrack(number, converting) reports progress.
   // Returns {parts, silentFirstGap, alignment}: parts is the output audio in order (File slices and zero arrays).
-  async function verifyAudio(tracks, ref, hash, onTrack) {
+  async function verifyAudio(tracks, ref, hash, onTrack, redumpRef) {
     const segs = [];
-    let length = 0;
     const layout = [];
+    let length = 0;
     for (const t of tracks.slice(1)) {
       const r = ref[t.number];
       const gap = t.play - t.start;
       if (t.end - t.play !== r.sectors) throw audioLength(t.number, t.end - t.play, r.sectors);
       if ((gap && gap !== r.pregap) || (t.pregap !== undefined && t.pregap !== r.pregap)) throw audioLength(t.number, gap || t.pregap, r.pregap, 'pregap');
       const entry = { number: t.number, pregap: null, audio: null, gapSectors: r.pregap };
-      const add = (kind, from, to, sha256, sectors) => {
-        const seg = { kind, number: t.number, file: t.file, from, to, start: length, sha256, sectors };
-        length += to - from;
+      const add = (kind, from, to, pins) => {
+        const seg = { kind, number: t.number, file: t.file, from, to, start: length, len: to - from, pins };
+        length += seg.len;
         segs.push(seg);
         return seg;
       };
-      if (gap) entry.pregap = add('pregap', t.start * RAW, t.play * RAW, r.pregap_sha256, r.pregap);
-      entry.audio = add('audio', t.play * RAW, t.end * RAW, r.sha256, r.sectors);
+      const alt = redumpRef && redumpRef[t.number];
+      if (gap) entry.pregap = add('pregap', t.start * RAW, t.play * RAW, { pinned: r.pregap_sha256, redump: alt && alt.pregap_sha256, sectors: r.pregap });
+      entry.audio = add('audio', t.play * RAW, t.end * RAW, { pinned: r.sha256, redump: alt && alt.sha256, sectors: r.sectors });
       layout.push(entry);
     }
 
-    // Pieces of the original stream in [a, b): {file, from, to}.
-    function original(a, b) {
+    // Pieces of the stream in [a, b), moved back by `back` bytes with zeros in front: {file, from, to} or zeros.
+    function view(back, a, b) {
       const out = [];
+      if (a < back) out.push(new Uint8Array(Math.min(b, back) - a));
+      const lo0 = Math.max(a, back) - back, hi0 = b - back;
       for (const s of segs) {
-        const lo = Math.max(a, s.start), hi = Math.min(b, s.start + (s.to - s.from));
+        const lo = Math.max(lo0, s.start), hi = Math.min(hi0, s.start + s.len);
         if (lo < hi) out.push({ file: s.file, from: s.from + lo - s.start, to: s.from + hi - s.start });
       }
-      return out;
-    }
-    // Pieces of a view in [a, b). offset 0 is the stream as picked.
-    function view(offset, a, b) {
-      const src = [a + offset, b + offset];
-      const out = [];
-      if (src[0] < 0) out.push(new Uint8Array(Math.min(b - a, -src[0])));
-      out.push(...original(Math.max(0, src[0]), Math.min(length, src[1])));
-      if (src[1] > length) out.push(new Uint8Array(Math.min(b - a, src[1] - length)));
       return out;
     }
     async function read(pieces) {
@@ -285,42 +282,53 @@
       for (const c of chunks) { out.set(c, at); at += c.length; }
       return out;
     }
-    // First segment whose hash misses its pin under this view, or null when all pass.
-    async function miss(offset) {
+    // First segment that misses want(seg) under this view, or null when all pass.
+    async function miss(back, want) {
       for (const s of segs) {
-        if (onTrack) onTrack(s.number, offset);
-        const got = await hash(await read(view(offset, s.start, s.start + (s.to - s.from))));
-        if (got !== s.sha256) return { seg: s, got };
+        if (onTrack) onTrack(s.number, back > 0);
+        const got = await hash(await read(view(back, s.start, s.start + s.len)));
+        if (got !== want(s)) return { seg: s, got, want: want(s) };
       }
       return null;
     }
+    const fail = (m, redump) => {
+      const label = 'Track ' + pad(m.seg.number) + (m.seg.kind === 'audio' ? ' (audio)' : ' pregap');
+      return trackChecksum(label, m.seg.pins.sectors, m.want, m.got, redump);
+    };
 
-    let alignment = null;
-    const first = await miss(0);
-    if (!first) alignment = { name: 'as-picked', offset: 0 };
-    else {
-      for (const shift of SHIFTS) if (!(await miss(shift.offset))) { alignment = shift; break; }
-      if (!alignment) {
-        const label = 'Track ' + pad(first.seg.number) + (first.seg.kind === 'audio' ? ' (audio)' : ' pregap');
-        throw trackChecksum(label, first.seg.sectors, first.seg.sha256, first.got);
+    let alignment = 'pinned';
+    const first = await miss(0, (s) => s.pins.pinned);
+    if (first) {
+      // Track 02 decides the alignment. A miss after it means Track 02 matched the pins: no mixing.
+      if (first.seg.number !== 2) throw fail(first, false);
+      const two = segs.find((s) => s.number === 2 && s.kind === 'pregap');
+      const silent = two ? await hash(new Uint8Array(two.len)) : null;
+      const converted = await miss(SHIFT, (s) => (s === two ? silent : s.pins.pinned));
+      if (converted) {
+        // Tell the user what they have: a Redump-aligned rip with a bad track, or the older rip with a bad Track 02.
+        // Name the first track that misses its Redump pin, as picked: that's the number redump.org lists.
+        if (!redumpRef) throw fail(first, false);
+        throw fail((await miss(0, (s) => s.pins.redump)) || converted, true);
       }
+      alignment = 'redump';
     }
 
+    const back = alignment === 'redump' ? SHIFT : 0;
     const blob = (p) => (p instanceof Uint8Array ? p : p.file.slice(p.from, p.to));
     const parts = [];
-    let silentFirstGap = false;
+    let silentFirstGap = alignment === 'redump';
     for (const e of layout) {
-      if (e.pregap) parts.push(...view(alignment.offset, e.pregap.start, e.pregap.start + (e.pregap.to - e.pregap.from)).map(blob));
+      if (e.pregap) parts.push(...view(back, e.pregap.start, e.pregap.start + e.pregap.len).map(blob));
       else {
         parts.push(new Uint8Array(e.gapSectors * RAW));
         if (e.number === 2) silentFirstGap = true;
       }
-      parts.push(...view(alignment.offset, e.audio.start, e.audio.start + (e.audio.to - e.audio.from)).map(blob));
+      parts.push(...view(back, e.audio.start, e.audio.start + e.audio.len).map(blob));
     }
-    return { parts, silentFirstGap, alignment: alignment.name };
+    return { parts, silentFirstGap, alignment };
   }
 
-  Object.assign(api, { verifyAudio, SHIFT, SHIFTS, setup, base, headerId, pick, scanCue, fromCue, dataTrack, dataChecksum, audioLength, trackChecksum, downloadError, workerUnsupported, restorationWarning, repoError, variantLabel, RELEASE, HELP });
+  Object.assign(api, { verifyAudio, SHIFT, setup, base, headerId, pick, scanCue, fromCue, dataTrack, dataChecksum, audioLength, trackChecksum, downloadError, workerUnsupported, restorationWarning, repoError, variantLabel, RELEASE, HELP });
   root.SnatcherChecks = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : self);

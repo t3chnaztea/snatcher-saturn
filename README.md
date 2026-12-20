@@ -48,7 +48,9 @@ I build these with frontier AI models, so most of the code is AI work. The goal 
 2. Leave the boxes unchecked for US retail, or pick any of the restorations below. Select **Create Saturn disc**.
 3. Download **both** `snatcher-saturn.bin` and `snatcher-saturn.cue` into the same folder. Open the CUE in Beetle Saturn or copy the pair to your SAROO card.
 
-The patcher verifies the data track, all 20 audio tracks and both output files. A split dump with missing pregaps gets silent padding to preserve retail track timing. The one non-silent retail pregap sector requires a dump with stored pregaps. Rips with the audio 200 bytes (50 samples) off also work: the patcher realigns the audio, checks every track again and builds the same disc.
+The patcher verifies the data track, all 20 audio tracks and both output files. A split dump with missing pregaps gets silent padding to preserve retail track timing. The one non-silent retail pregap sector requires a dump with stored pregaps.
+
+Both common dumps work: one that matches the [Redump entry](http://redump.org/disc/20559/), and the older rip this patcher was first pinned to. Their audio sits 200 bytes (50 samples) apart. The patcher realigns a Redump dump and checks every track again. Its Track 02 pregap comes out silent, the same as a split dump without stored pregaps.
 
 ### Optional Uncut restorations
 
@@ -86,7 +88,7 @@ The patcher names the problem and links here. Most errors are the wrong file or 
 | <a id="too-small"></a>Data track smaller than the clean dump | Trimmed or incomplete. Use a full dump. |
 | <a id="too-large"></a>Data track bigger than the clean dump | Different release or extra data. Check it against the checksum in the message. |
 | <a id="wrong-game"></a>Header says another disc | The patcher needs the US Sega CD release, T-95035. Other regions and the Japanese Saturn release won't work. |
-| <a id="checksum-mismatch"></a>Right size, wrong checksum | The message names the track. Bad dump or a modified file. Re-dump and compare. |
+| <a id="checksum-mismatch"></a>Right size, wrong checksum | The message names the track. Bad dump or a modified file. Compare it with the [Redump entry](http://redump.org/disc/20559/), or re-dump. |
 | <a id="track-size"></a>A track is the wrong length | The message names the track. Cut short, padded or an edited CUE. |
 | <a id="already-patched"></a>Already patched | That's this patcher's Saturn output. Use it directly. Re-patch from your Sega CD original to change options. |
 | <a id="out-of-memory"></a>Ran out of memory | Close other tabs. Use desktop Chrome or Firefox. |

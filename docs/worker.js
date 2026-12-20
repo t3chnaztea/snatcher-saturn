@@ -100,10 +100,10 @@ async function patchDisc(files, key) {
   const mismatch = C.dataChecksum(tracks[0], raw.subarray(0, 65536), sha1);
   if (mismatch || sha1 !== C.TRACK1_SHA1) throw mismatch || Error('Track 01 does not match the original US Sega CD disc.');
   const cue = ['FILE "snatcher-saturn.bin" BINARY','  TRACK 01 MODE1/2352','    INDEX 01 00:00:00'];
-  let seen = 0;
-  const checked = C.verifyAudio(tracks, release.audio, data => hash(data), (number, offset) => {
-    if (number !== seen) { seen = number; status((offset ? 'Rechecking audio alignment, track ' : 'Verifying audio track ') + number + ' of 21…', 6 + number); }
-  });
+  let seen = '';
+  const checked = C.verifyAudio(tracks, release.audio, data => hash(data), (number, converting) => {
+    if (number + '' + converting !== seen) { seen = number + '' + converting; status((converting ? 'Converting Redump audio alignment, track ' : 'Verifying audio track ') + number + ' of 21…', 6 + number); }
+  }, release.audioRedump);
   const {parts: audio, silentFirstGap} = await checked;
   let pos = variant.sectors;
   for (const t of tracks.slice(1)) {

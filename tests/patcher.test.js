@@ -171,7 +171,7 @@ async function expect(label, files, code, pattern, key) {
   C.TRACK1_SHA1 = crypto.createHash('sha1').update(data).digest('hex');
   const shortTrack2 = audio.map((t) => (t.number === 2 ? { ...t, sectors: t.sectors - 5 } : t));
   await expect('audio track wrong length', combined({ tracks: shortTrack2 }), 'TRACK_SIZE', /Track 02.*340 sectors.*345 sectors/s);
-  await expect('audio checksum', combined(), 'CHECKSUM_MISMATCH', /Track 02 pregap: 352,800 bytes, SHA-256 3cdd4c3f/);
+  await expect('audio checksum', combined(), 'CHECKSUM_MISMATCH', /Redump entry.*Track 02 \(audio\): 811,440 bytes, SHA-256 f297c7b9/s);
   C.TRACK1_SHA1 = realPin;
 
   // Memory, unreadable files and bugs.
@@ -185,78 +185,92 @@ async function expect(label, files, code, pattern, key) {
   await expect('download failed', combined(), 'DOWNLOAD_FAILED', /release\.json.*connection/s);
   failFetch = false;
 
-  // Audio alignment: one 200-byte normalization, checked against the same pins. Synthetic stream, stubbed manifest.
+  // Audio alignment. Redump's stream is the pinned rip's moved 200 bytes on: R[i] = P[i + 200], zeros at R's end.
+  // The patcher converts R back (200 zero bytes + R[:-200]) and checks the same pins. Synthetic stream, stubbed manifest.
   {
     const GAP = 2, LEN = 3, D = C.SHIFT;
     const nums = Array.from({ length: 20 }, (_, i) => i + 2);
     const L = nums.length * (GAP + LEN) * RAW;
+    const at = (i) => i * (GAP + LEN) * RAW;
     const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
     const noise = (n, seed) => { const b = new Uint8Array(n); let x = seed; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; b[i] = x >>> 24; } return b; };
-    // pinned stream P; zeroHead: P's first 200 bytes are zero; zeroTail: P's last 200 bytes are zero.
-    const pinnedStream = ({ zeroHead, zeroTail }) => { const b = noise(L, 7); if (zeroHead) b.fill(0, 0, D); if (zeroTail) b.fill(0, L - D); return b; };
-    const refFor = (P) => Object.fromEntries(nums.map((n, i) => {
-      const at = i * (GAP + LEN) * RAW;
-      return [n, { sectors: LEN, pregap: GAP, sha256: sha(P.subarray(at + GAP * RAW, at + (GAP + LEN) * RAW)), pregap_sha256: sha(P.subarray(at, at + GAP * RAW)) }];
-    }));
-    // later: rip audio sits 200 bytes later (R[i + 200] = P[i]); earlier: 200 bytes earlier (R[i] = P[i + 200]).
-    const later = (P) => { const r = noise(L, 99); r.set(P.subarray(0, L - D), D); return r; };
-    const earlier = (P) => { const r = noise(L, 98); r.set(P.subarray(D), 0); return r; };
+    // P: noise audio, silent pregaps, except the first 200 bytes (Track 02 pregap start) are nonzero, like the real rip.
+    const pinnedStream = () => { const b = noise(L, 7); nums.forEach((_, i) => b.fill(0, at(i), at(i) + GAP * RAW)); b.set(noise(D, 3), 0); return b; };
+    const redumpOf = (P) => { const r = new Uint8Array(L); r.set(P.subarray(D), 0); return r; };
+    const silentOf = (P) => { const b = P.slice(); b.fill(0, 0, GAP * RAW); return b; };
+    const refFor = (S) => Object.fromEntries(nums.map((n, i) => [n, { sectors: LEN, pregap: GAP,
+      sha256: sha(S.subarray(at(i) + GAP * RAW, at(i + 1))), pregap_sha256: sha(S.subarray(at(i), at(i) + GAP * RAW)) }]));
     const memFile = (name, bytes) => new FakeFile(name, bytes.length, (a, n) => bytes.slice(a, a + n));
-    const layoutCombined = (stream) => {
+    const combinedLayout = (stream) => {
       const f = memFile('Snatcher.bin', stream);
       return [{ number: 1 }, ...nums.map((n, i) => { const s0 = i * (GAP + LEN); return { number: n, file: f, start: s0, play: s0 + GAP, end: s0 + GAP + LEN }; })];
     };
-    const layoutSplit = (stream) => [{ number: 1 }, ...nums.map((n, i) => {
-      const at = i * (GAP + LEN) * RAW;
-      return { number: n, file: memFile(`Track ${n}.bin`, stream.slice(at, at + (GAP + LEN) * RAW)), start: 0, play: GAP, end: GAP + LEN };
-    })];
+    const splitLayout = (stream) => [{ number: 1 }, ...nums.map((n, i) => ({ number: n, file: memFile(`Track ${n}.bin`, stream.slice(at(i), at(i + 1))), start: 0, play: GAP, end: GAP + LEN }))];
+    // Split dump without stored pregaps: the case the worker already pads with silence and checks against silentGapHash.
+    const gaplessLayout = (stream) => [{ number: 1 }, ...nums.map((n, i) => ({ number: n, file: memFile(`Track ${n}.bin`, stream.slice(at(i) + GAP * RAW, at(i + 1))), start: 0, play: 0, end: LEN }))];
     const hash = async (b) => sha(b);
     const outputHash = async (res) => {
       const h = crypto.createHash('sha256');
       for (const part of res.parts) h.update(part instanceof Uint8Array ? part : new Uint8Array(await part.arrayBuffer()));
       return h.digest('hex');
     };
-    const cases = [
-      ['pinned tail zero, rip audio 200 bytes later', { zeroTail: true }, later, 'drop-first'],
-      ['pinned head zero, rip audio 200 bytes earlier', { zeroHead: true }, earlier, 'prepend-zero'],
-    ];
-    for (const [label, shape, derive, alignment] of cases) {
-      const P = pinnedStream(shape);
-      const ref = refFor(P);
-      for (const layout of [layoutCombined, layoutSplit]) {
-        const pinned = await C.verifyAudio(layout(P), ref, hash);
-        const shifted = await C.verifyAudio(layout(derive(P)), ref, hash);
-        assert.strictEqual(pinned.alignment, 'as-picked', label);
-        assert.strictEqual(shifted.alignment, alignment, label);
-        assert.strictEqual(await outputHash(shifted), await outputHash(pinned), label + ': same output audio');
-        assert.strictEqual(await outputHash(pinned), sha(P), label + ': output audio is the pinned stream');
-        passed++;
-      }
-    }
-    // Nonzero bytes where the shift fills zeros: the shifted rip still fails, with the original mismatch named.
-    for (const [label, derive] of [['nonzero tail, later rip', later], ['nonzero head, earlier rip', earlier]]) {
-      const P = pinnedStream({});
-      const e = await C.verifyAudio(layoutCombined(derive(P)), refFor(P), hash).then(() => null, (x) => x);
-      assert.ok(e && e.code === 'CHECKSUM_MISMATCH', label + ': must fail');
-      assert.match(e.detail, /Track 02 pregap/, label);
-      all.push(e); passed++;
-    }
-    // No mixing: half the tracks pinned, half shifted.
-    {
-      const P = pinnedStream({ zeroTail: true });
-      const R = later(P);
-      const mixed = P.slice(); mixed.set(R.subarray(L / 2), L / 2);
-      const e = await C.verifyAudio(layoutCombined(mixed), refFor(P), hash).then(() => null, (x) => x);
-      assert.ok(e && e.code === 'CHECKSUM_MISMATCH' && /Track 12/.test(e.detail), 'mixed alignment fails at the first bad track: ' + (e && e.detail));
+    const caught = (promise) => promise.then(() => null, (x) => x);
+    const P = pinnedStream();
+    const R = redumpOf(P);
+    const ref = refFor(P);
+    const rref = refFor(R);
+    assert.ok(P.subarray(0, D).some(Boolean) && R.subarray(L - D).every((b) => !b), 'synthetic stream has the real edges');
+
+    const pinned = await C.verifyAudio(combinedLayout(P), ref, hash, null, rref);
+    assert.strictEqual(pinned.alignment, 'pinned'); assert.strictEqual(pinned.silentFirstGap, false);
+    assert.strictEqual(await outputHash(pinned), sha(P), 'pinned rip: output audio is the pinned stream (fullHash case)');
+    const gapless = await C.verifyAudio(gaplessLayout(P), ref, hash, null, rref);
+    assert.strictEqual(gapless.silentFirstGap, true);
+    const silent = await outputHash(gapless);
+    assert.strictEqual(silent, sha(silentOf(P)));
+    passed += 2;
+    for (const layout of [combinedLayout, splitLayout]) {
+      const res = await C.verifyAudio(layout(R), ref, hash, null, rref);
+      assert.strictEqual(res.alignment, 'redump', layout.name);
+      assert.strictEqual(res.silentFirstGap, true, layout.name + ': must be checked against silentGapHash, never fullHash');
+      assert.strictEqual(await outputHash(res), silent, layout.name + ': Redump rip gives the silent-gap output');
       passed++;
     }
-    // Through the worker with a stubbed manifest: both alignments clear the audio stage and reach the patch download.
+    // Nonzero bytes where the conversion expects Track 02's pregap to be silent: fails, named against Redump.
+    {
+      const bad = R.slice(); bad[GAP * RAW - D - 1] = 1;
+      const e = await caught(C.verifyAudio(combinedLayout(bad), ref, hash, null, rref));
+      assert.ok(e && e.code === 'CHECKSUM_MISMATCH', 'nonzero pregap must fail');
+      assert.match(e.detail, /Redump entry.*Track 02 pregap/s);
+      all.push(e); passed++;
+    }
+    // A bad track in a Redump rip names that track with its Redump hash.
+    {
+      const bad = R.slice(); bad[at(1) + GAP * RAW + 9] ^= 0xff;
+      const e = await caught(C.verifyAudio(combinedLayout(bad), ref, hash, null, rref));
+      assert.ok(e && e.code === 'CHECKSUM_MISMATCH' && /Track 03 \(audio\)/.test(e.detail) && e.detail.includes(rref[3].sha256), 'Redump rip, bad Track 03: ' + (e && e.detail));
+      passed++;
+    }
+    // A bad track in the pinned rip names it with the pin, without Redump wording (the pin is the older rip's).
+    {
+      const bad = P.slice(); bad[at(3) + GAP * RAW + 9] ^= 0xff;
+      const e = await caught(C.verifyAudio(combinedLayout(bad), ref, hash, null, rref));
+      assert.ok(e && /Track 05 \(audio\)/.test(e.detail) && e.detail.includes(ref[5].sha256) && !/Redump/.test(e.detail), 'pinned rip, bad Track 05: ' + (e && e.detail));
+      all.push(e); passed++;
+    }
+    // No mixing: Tracks 02-11 Redump-aligned, 12-21 pinned.
+    {
+      const mixed = R.slice(); mixed.set(P.subarray(at(10)), at(10));
+      const e = await caught(C.verifyAudio(combinedLayout(mixed), ref, hash, null, rref));
+      assert.ok(e && e.code === 'CHECKSUM_MISMATCH' && /Track 12/.test(e.detail), 'mixed alignment: ' + (e && e.detail));
+      passed++;
+    }
+    // Through the worker with a stubbed manifest: both rips clear the audio stage and reach the patch download.
     const dataSectors = 4;
     const data = new Uint8Array(dataSectors * RAW); data.set(segaCdHead());
-    const P = pinnedStream({ zeroTail: true });
-    manifest = { ...release, sourceSectors: dataSectors, audio: refFor(P) };
+    manifest = { ...release, sourceSectors: dataSectors, audio: ref, audioRedump: rref };
     C.TRACK1_SHA1 = crypto.createHash('sha1').update(data).digest('hex');
-    for (const [label, stream] of [['pinned', P], ['shifted', later(P)]]) {
+    for (const [label, stream] of [['pinned', P], ['redump', R]]) {
       const lines = ['FILE "Snatcher.bin" BINARY', '  TRACK 01 MODE1/2352', '    INDEX 01 00:00:00'];
       nums.forEach((n, i) => { const s0 = dataSectors + i * (GAP + LEN); lines.push(`  TRACK ${String(n).padStart(2, '0')} AUDIO`, `    INDEX 00 ${tc(s0)}`, `    INDEX 01 ${tc(s0 + GAP)}`); });
       const bin = new Uint8Array(data.length + L); bin.set(data); bin.set(stream, data.length);
@@ -264,7 +278,7 @@ async function expect(label, files, code, pattern, key) {
       const e = await run([textFile('Snatcher.cue', lines.join('\n') + '\n'), memFile('Snatcher.bin', bin)]);
       assert.strictEqual(e && e.code, 'DOWNLOAD_FAILED', label + ': ' + (e && e.title + ' ' + e.detail));
       assert.ok(statuses.includes('Applying the Saturn port…'), label + ': audio stage passed');
-      assert.strictEqual(statuses.some((m) => /Rechecking audio alignment/.test(m)), label === 'shifted', label + ': normalization only when the pins fail');
+      assert.strictEqual(statuses.some((m) => /Converting Redump audio alignment/.test(m)), label === 'redump', label + ': conversion only when Track 02 misses');
       passed++;
     }
     manifest = null;
@@ -284,7 +298,7 @@ async function expect(label, files, code, pattern, key) {
   // Wording rules across every message raised above.
   const text = JSON.stringify(all);
   assert.ok(!/[\u2013\u2014]/.test(text), 'no en or em dashes');
-  assert.ok(!/redump/i.test(text), 'no Redump wording until the pins are verified');
+  assert.match(text, /matches the Redump entry for Snatcher for Sega CD \(USA\) \(http:\/\/redump\.org\/disc\/20559\/\): Track 01 \(data\): 131,744,928 bytes, SHA-1 1f4164205ed736a0d9a03eb7972868e9aa737d35, CRC32 13ad0387/);
   assert.ok(!/download (the|a) (game|rom|iso)|archive\.org|vimm|myrient|romsfun/i.test(text), 'no game sources');
   for (const f of ['checks.js', 'app.js', 'worker.js', 'disc.js', 'index.html']) {
     assert.ok(!/[\u2013\u2014]/.test(fs.readFileSync(path.join(DOCS, f), 'utf8')), f + ': no en or em dashes');
